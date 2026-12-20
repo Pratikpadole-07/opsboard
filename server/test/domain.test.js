@@ -1,0 +1,16 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { validateIssue, assertTransition, applyStatus } from '../src/domain/issues.js';
+const good = { title: '  API outage ', description: ' Service is unavailable. ' };
+test('create trims input and supplies defaults', () => assert.deepEqual(validateIssue(good), { title: 'API outage', description: 'Service is unavailable.', assignee: '', priority: 'Medium', category: 'Bug', status: 'Open' }));
+test('rejects missing required fields', () => assert.throws(() => validateIssue({}), e => e.status === 400 && e.details.title && e.details.description ? true : false));
+test('rejects blank title and short description', () => assert.throws(() => validateIssue({ title: '  ', description: 'x' }), { status: 400 }));
+test('rejects unsupported enum', () => assert.throws(() => validateIssue({ ...good, priority: 'Urgent' }), { status: 400 }));
+test('rejects unknown fields including Mongo operators', () => assert.throws(() => validateIssue({ ...good, $set: { status: 'Resolved' } }), { status: 400 }));
+test('rejects null, arrays, and non-string fields', () => { for (const value of [null, [], { ...good, assignee: 42 }]) assert.throws(() => validateIssue(value), { status: 400 }); });
+test('partial update does not overwrite other fields', () => assert.deepEqual(validateIssue({ assignee: '  Sam ' }, true), { assignee: 'Sam' }));
+test('empty patch rejected', () => assert.throws(() => validateIssue({}, true), { status: 400 }));
+test('length limits enforced', () => assert.throws(() => validateIssue({ ...good, title: 'a'.repeat(101) }), { status: 400 }));
+test('resolved issue must be reopened before progressing', () => assert.throws(() => assertTransition('Resolved', 'In Progress'), { status: 409 }));
+test('resolve records timestamp; reopening clears it', () => { const issue = { status: 'Open', resolvedAt: null }; const now = new Date('2026-01-01T00:00:00Z'); applyStatus(issue, 'Resolved', now); assert.equal(issue.resolvedAt, now); applyStatus(issue, 'Resolved', new Date()); assert.equal(issue.resolvedAt, now); applyStatus(issue, 'Open'); assert.equal(issue.resolvedAt, null); });
+test('all permitted transitions work', () => { for (const [a,b] of [['Open','In Progress'],['Open','Resolved'],['In Progress','Open'],['In Progress','Resolved'],['Resolved','Open']]) assert.doesNotThrow(() => assertTransition(a,b)); });
